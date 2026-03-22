@@ -1,44 +1,44 @@
 # Remote Docker Web Service Dev Workflow
 
-适用场景：在远程服务器（NAS / VPS / 云主机）上开发和部署 Web 服务（FastAPI、Flask、Node 等）。
+A reusable workflow for developing and deploying web services (FastAPI, Flask, Node, etc.) on remote servers — NAS, VPS, or any cloud host.
 
-参考项目：`pt-brush`（M-Team PT 刷流 + Web UI）
+Reference project: `pt-brush` (M-Team PT auto-brush + Web UI)
 
 ---
 
-## 项目结构约定
+## Project Structure
 
 ```
 my-service/
-├── app/                        # 后端源码
-├── static/                     # 前端静态文件
-├── data/                       # 运行时数据（状态、日志，不入 git）
-├── Dockerfile                  # 生产镜像定义
-├── docker-compose.yml          # 生产配置（用户唯一入口）
-├── docker-compose.override.yml # 开发热重载（加入 .gitignore）
-├── docker-compose.override.yml.example  # 示例文件（入 git）
+├── app/                                  # Backend source code
+├── static/                               # Frontend static files
+├── data/                                 # Runtime data (state, logs — excluded from git)
+├── Dockerfile                            # Production image definition
+├── docker-compose.yml                    # Production config (the only file users need to touch)
+├── docker-compose.override.yml           # Dev hot-reload config (excluded from git)
+├── docker-compose.override.yml.example   # Example override (committed to git)
 ├── requirements.txt
 ├── .gitignore
 └── README.md
 ```
 
-### .gitignore 必含
+### .gitignore Essentials
 
 ```
 data/
 __pycache__/
 *.pyc
 .env
-docker-compose.override.yml   # 开发覆盖不入 git，只提交 .example
+docker-compose.override.yml   # Excluded from git; only .example is committed
 ```
 
 ---
 
-## 配置理念
+## Configuration Philosophy
 
-**所有用户配置通过环境变量传入，在 `docker-compose.yml` 的 `environment:` 块维护。**
+**All user configuration is passed via environment variables in `docker-compose.yml`.**
 
-不引入额外的 `config.yaml`，符合 Docker Compose 标准理念：用户只需改一个文件。
+No extra `config.yaml`. Users only need to edit one file — this is the Docker Compose standard.
 
 ```yaml
 # docker-compose.yml
@@ -52,34 +52,33 @@ services:
       - ./data:/app/data
     environment:
       - TZ=Asia/Shanghai
-      - MY_API_KEY=            # 必填
+      - MY_API_KEY=            # Required
       - MY_HOST=localhost
       - MY_PORT=8080
 ```
 
-**敏感信息**（API Key、密码）只在远程服务器的 `docker-compose.yml` 里填，本地仓库保持空值，git push 前确认。
+**Sensitive values** (API keys, passwords) are only filled in on the remote server. Keep them empty in the local repo before committing.
 
 ---
 
-## 两种运行模式
+## Two Operating Modes
 
-### 生产模式（对外/给用户用）
+### Production Mode (for end users)
 
-代码打包进镜像，用户直接拉起，无需懂代码：
+Code is baked into the image. Users just pull and run — no need to understand the codebase.
 
 ```bash
-# 用户操作（只需这一步）
 docker compose up -d
 ```
 
-`docker-compose.override.yml` 不存在时，直接使用 `docker-compose.yml`，干净稳定。
+Without `docker-compose.override.yml` present, only `docker-compose.yml` is used — clean and stable.
 
-### 开发模式（热重载）
+### Development Mode (hot reload)
 
-源码 volume mount 进容器，文件改动秒级生效，无需 rebuild：
+Source code is volume-mounted into the container. File changes take effect in seconds — no rebuild needed.
 
 ```yaml
-# docker-compose.override.yml（不入 git）
+# docker-compose.override.yml (not committed to git)
 services:
   my-service:
     volumes:
@@ -90,100 +89,104 @@ services:
 ```
 
 ```bash
-# 开发时（override 自动合并，无需 -f 参数）
+# Development: override is merged automatically
 docker compose up -d
 
-# 生产时（跳过 override）
+# Production: skip override explicitly
 docker compose -f docker-compose.yml up -d
 ```
 
 ---
 
-## 开发流程
+## Development Workflow
 
-### 初始化新项目
+### Initialize a New Project
 
 ```bash
-# 1. 本地创建项目
+# 1. Create project locally
 mkdir ~/Documents/dec/my-service && cd my-service
 git init
 
-# 2. 推送 GitHub 私有仓库
+# 2. Push to a private GitHub repo
 gh repo create ylongw/my-service --private --source . --remote origin --push
 
-# 3. 同步到远程服务器
+# 3. Sync to remote server
 rsync -av -e "ssh -p 2782" ./ root@100.89.48.16:/vol1/1000/docker/my-service/ \
   --exclude=data/ --exclude=__pycache__/
 
-# 4. 在服务器上创建 override（不同步回本地）
-ssh -p 2782 root@100.89.48.16 "cp /vol1/1000/docker/my-service/docker-compose.override.yml.example \
-  /vol1/1000/docker/my-service/docker-compose.override.yml"
+# 4. Create override on the server (never sync back to local)
+ssh -p 2782 root@100.89.48.16 \
+  "cp /vol1/1000/docker/my-service/docker-compose.override.yml.example \
+     /vol1/1000/docker/my-service/docker-compose.override.yml"
 
-# 5. 填入敏感配置（只在服务器上改）
+# 5. Fill in sensitive config (on server only)
 ssh -p 2782 root@100.89.48.16 "nano /vol1/1000/docker/my-service/docker-compose.yml"
 
-# 6. 首次构建启动
-ssh -p 2782 root@100.89.48.16 "cd /vol1/1000/docker/my-service && docker compose up -d --build"
+# 6. First build and start
+ssh -p 2782 root@100.89.48.16 \
+  "cd /vol1/1000/docker/my-service && docker compose up -d --build"
 ```
 
-### 日常需求迭代
+### Day-to-Day Development
 
 ```bash
-# 1. ssh 进服务器直接改文件（热重载自动生效）
+# 1. SSH into server and edit files directly (hot reload picks up changes instantly)
 ssh -p 2782 root@100.89.48.16
 vim /vol1/1000/docker/my-service/app/main.py
-# 保存后 uvicorn 自动重载，无需任何操作
+# uvicorn auto-reloads on save — no further action needed
 
-# 2. 验证功能（浏览器 / curl）
+# 2. Verify in browser or via curl
 
-# 3. 同步回本地
+# 3. Sync back to local
 rsync -av -e "ssh -p 2782" \
   root@100.89.48.16:/vol1/1000/docker/my-service/ \
   ~/Documents/dec/my-service/ \
   --exclude=data/ --exclude=docker-compose.override.yml
 
-# 4. 提交
+# 4. Commit and push
 cd ~/Documents/dec/my-service
-git add . && git commit -m "feat: xxx" && git push
+git add . && git commit -m "feat: ..." && git push
 ```
 
-### 需要重新构建的场景
+### When a Full Rebuild Is Required
 
-以下情况需要 `docker compose up -d --build`（非热重载覆盖的变化）：
+The following changes require `docker compose up -d --build` (not covered by hot reload):
 
-- 修改了 `requirements.txt`（新增/删除依赖）
-- 修改了 `Dockerfile`
-- 修改了 `docker-compose.yml` 的 `environment:`
+- `requirements.txt` modified (dependencies added/removed)
+- `Dockerfile` modified
+- `docker-compose.yml` `environment:` modified
 
 ```bash
-ssh -p 2782 root@100.89.48.16 "cd /vol1/1000/docker/my-service && docker compose up -d --build"
+ssh -p 2782 root@100.89.48.16 \
+  "cd /vol1/1000/docker/my-service && docker compose up -d --build"
 ```
 
 ---
 
-## 外网访问：Cloudflare Tunnel
+## External Access: Cloudflare Tunnel
 
-NAS 上已有 `cloudflared` 进程，配置文件：`/root/.cloudflared/nas-relay.yml`
+The NAS already runs a `cloudflared` process. Config file: `/root/.cloudflared/nas-relay.yml`
 
-新增服务只需在 `ingress` 块追加一条：
+To expose a new service, add one entry to the `ingress` block:
 
 ```yaml
 # /root/.cloudflared/nas-relay.yml
 ingress:
-  # ... 现有服务 ...
+  # ... existing services ...
   - hostname: my-service.ylongwang.top
-    service: http://localhost:8080   # 服务端口
+    service: http://localhost:8080
   - service: http_status:404
 ```
 
 ```bash
-# 重载 cloudflared（不停服）
+# Reload cloudflared without downtime
 kill $(pgrep cloudflared)
-nohup /usr/local/bin/cloudflared tunnel --config /root/.cloudflared/nas-relay.yml run \
+nohup /usr/local/bin/cloudflared tunnel \
+  --config /root/.cloudflared/nas-relay.yml run \
   > /root/.cloudflared/cloudflared.log 2>&1 &
 ```
 
-**注意：新增端口前必须先确认端口未被占用：**
+**Always check for port conflicts before assigning a new port:**
 
 ```bash
 ss -tlnp | grep <port>
@@ -191,7 +194,7 @@ ss -tlnp | grep <port>
 
 ---
 
-## Dockerfile 模板
+## Dockerfile Template
 
 ```dockerfile
 FROM python:3.12-slim
@@ -213,34 +216,34 @@ CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${WEB_PORT:-8080}"]
 
 ---
 
-## 常用命令速查
+## Quick Reference
 
 ```bash
-# 查看日志
+# Tail logs
 docker logs my-service --tail 50 -f
 
-# 重启（不重建）
+# Restart without rebuild
 docker compose restart
 
-# 重建（依赖/Dockerfile 变更后）
+# Rebuild (after dependency or Dockerfile changes)
 docker compose up -d --build
 
-# 进容器 debug
+# Open a shell inside the container
 docker exec -it my-service bash
 
-# 查看端口占用
+# Check port usage
 ss -tlnp | grep -E '8[0-9]{3}'
 
-# 查看所有容器
+# List all running containers
 docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 ```
 
 ---
 
-## 注意事项
+## Gotchas
 
-- **端口冲突**：新服务上线前必须 `ss -tlnp` 确认目标端口空闲，绝不抢占现有服务端口
-- **敏感信息**：API Key / 密码只填在服务器的 `docker-compose.yml`，本地仓库保持空值
-- **暂停状态**：容器重启后内存状态重置（如 brush_paused），持久暂停用环境变量 `BRUSH_ENABLED=false`
-- **pip 镜像**：NAS 直连 PyPI 不稳定，Dockerfile 统一用清华镜像 `https://pypi.tuna.tsinghua.edu.cn/simple`
-- **网络模式**：NAS 上容器用 `network_mode: host` 直连本机其他服务（如 Transmission），无需端口映射
+- **Port conflicts**: always run `ss -tlnp` before assigning a port — never stomp on an existing service
+- **Secrets**: API keys and passwords live only in the server's `docker-compose.yml`; keep them empty in the local repo
+- **In-memory state**: container restarts reset runtime state (e.g. a `paused` flag); for persistent config changes use environment variables
+- **pip mirror**: direct PyPI access is flaky on NAS — always use `https://pypi.tuna.tsinghua.edu.cn/simple` in Dockerfile
+- **Host networking**: use `network_mode: host` on NAS so the container can reach other local services (e.g. Transmission) without port mapping
